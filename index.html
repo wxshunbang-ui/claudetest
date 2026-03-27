@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>五子棋</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: #1a1a2e;
+      font-family: 'Microsoft YaHei', sans-serif;
+      color: #eee;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 16px;
+      letter-spacing: 6px;
+      color: #f0c040;
+      text-shadow: 0 0 20px rgba(240,192,64,0.5);
+    }
+
+    #status {
+      font-size: 1.1rem;
+      margin-bottom: 16px;
+      height: 28px;
+      color: #ccc;
+    }
+
+    #status .player-black { color: #ddd; font-weight: bold; }
+    #status .player-white { color: #f0c040; font-weight: bold; }
+    #status .winner { font-size: 1.3rem; }
+
+    #board-wrapper {
+      position: relative;
+      padding: 24px;
+      background: #c8a96e;
+      border-radius: 8px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    }
+
+    canvas {
+      display: block;
+      cursor: crosshair;
+    }
+
+    #controls {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    button {
+      padding: 10px 28px;
+      font-size: 1rem;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+      font-family: inherit;
+    }
+
+    button:active { transform: scale(0.96); }
+
+    #btn-restart {
+      background: #f0c040;
+      color: #1a1a2e;
+      font-weight: bold;
+    }
+
+    #btn-undo {
+      background: #4a4a6a;
+      color: #eee;
+    }
+
+    button:hover { opacity: 0.85; }
+
+    #score {
+      display: flex;
+      gap: 32px;
+      margin-top: 16px;
+      font-size: 0.95rem;
+      color: #aaa;
+    }
+
+    .score-item span { font-weight: bold; color: #f0c040; }
+  </style>
+</head>
+<body>
+  <h1>五 子 棋</h1>
+  <div id="status"><span class="player-black">● 黑棋</span> 先手</div>
+  <div id="board-wrapper">
+    <canvas id="board"></canvas>
+  </div>
+  <div id="controls">
+    <button id="btn-undo">悔棋</button>
+    <button id="btn-restart">重新开始</button>
+  </div>
+  <div id="score">
+    <div class="score-item">黑棋胜: <span id="score-black">0</span></div>
+    <div class="score-item">白棋胜: <span id="score-white">0</span></div>
+  </div>
+
+  <script>
+    const GRID = 15;
+    const CELL = 40;
+    const PAD = 24;
+    const SIZE = PAD * 2 + CELL * (GRID - 1);
+
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+
+    const statusEl = document.getElementById('status');
+    const scoreBlackEl = document.getElementById('score-black');
+    const scoreWhiteEl = document.getElementById('score-white');
+
+    let board, current, history, gameOver;
+    let scores = { black: 0, white: 0 };
+    let winCells = [];
+
+    function initGame() {
+      board = Array.from({ length: GRID }, () => Array(GRID).fill(0));
+      current = 1; // 1=black, 2=white
+      history = [];
+      gameOver = false;
+      winCells = [];
+      updateStatus();
+      drawBoard();
+    }
+
+    function drawBoard() {
+      ctx.clearRect(0, 0, SIZE, SIZE);
+
+      // Board background
+      ctx.fillStyle = '#c8a96e';
+      ctx.fillRect(0, 0, SIZE, SIZE);
+
+      // Grid lines
+      ctx.strokeStyle = '#7a5c2a';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < GRID; i++) {
+        const x = PAD + i * CELL;
+        ctx.beginPath();
+        ctx.moveTo(x, PAD);
+        ctx.lineTo(x, PAD + (GRID - 1) * CELL);
+        ctx.stroke();
+
+        const y = PAD + i * CELL;
+        ctx.beginPath();
+        ctx.moveTo(PAD, y);
+        ctx.lineTo(PAD + (GRID - 1) * CELL, y);
+        ctx.stroke();
+      }
+
+      // Star points
+      const stars = [3, 7, 11];
+      ctx.fillStyle = '#7a5c2a';
+      for (const r of stars) {
+        for (const c of stars) {
+          ctx.beginPath();
+          ctx.arc(PAD + c * CELL, PAD + r * CELL, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Highlight winning cells
+      if (winCells.length) {
+        ctx.fillStyle = 'rgba(255,80,80,0.35)';
+        for (const [r, c] of winCells) {
+          ctx.beginPath();
+          ctx.arc(PAD + c * CELL, PAD + r * CELL, CELL / 2 - 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Stones
+      for (let r = 0; r < GRID; r++) {
+        for (let c = 0; c < GRID; c++) {
+          if (board[r][c]) drawStone(r, c, board[r][c]);
+        }
+      }
+
+      // Last move indicator
+      if (history.length) {
+        const [lr, lc] = history[history.length - 1];
+        const x = PAD + lc * CELL;
+        const y = PAD + lr * CELL;
+        ctx.strokeStyle = board[lr][lc] === 1 ? '#f0c040' : '#555';
+        ctx.lineWidth = 2;
+        const m = 6;
+        ctx.beginPath();
+        ctx.moveTo(x - m, y);
+        ctx.lineTo(x + m, y);
+        ctx.moveTo(x, y - m);
+        ctx.lineTo(x, y + m);
+        ctx.stroke();
+      }
+    }
+
+    function drawStone(r, c, player) {
+      const x = PAD + c * CELL;
+      const y = PAD + r * CELL;
+      const radius = CELL / 2 - 2;
+
+      const grad = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, radius * 0.1,
+                                             x, y, radius);
+      if (player === 1) {
+        grad.addColorStop(0, '#888');
+        grad.addColorStop(1, '#111');
+      } else {
+        grad.addColorStop(0, '#fff');
+        grad.addColorStop(1, '#bbb');
+      }
+
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = player === 1 ? '#000' : '#999';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function getCell(e) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const x = (e.clientX - rect.left) * scaleX;
+      const y = (e.clientY - rect.top) * scaleY;
+      const c = Math.round((x - PAD) / CELL);
+      const r = Math.round((y - PAD) / CELL);
+      return (r >= 0 && r < GRID && c >= 0 && c < GRID) ? [r, c] : null;
+    }
+
+    function checkWin(r, c, player) {
+      const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+      for (const [dr, dc] of dirs) {
+        const cells = [[r, c]];
+        for (let d = 1; d <= 4; d++) {
+          const nr = r + dr * d, nc = c + dc * d;
+          if (nr < 0 || nr >= GRID || nc < 0 || nc >= GRID || board[nr][nc] !== player) break;
+          cells.push([nr, nc]);
+        }
+        for (let d = 1; d <= 4; d++) {
+          const nr = r - dr * d, nc = c - dc * d;
+          if (nr < 0 || nr >= GRID || nc < 0 || nc >= GRID || board[nr][nc] !== player) break;
+          cells.push([nr, nc]);
+        }
+        if (cells.length >= 5) return cells;
+      }
+      return null;
+    }
+
+    function updateStatus(msg) {
+      if (msg) {
+        statusEl.innerHTML = msg;
+        return;
+      }
+      const name = current === 1
+        ? '<span class="player-black">● 黑棋</span>'
+        : '<span class="player-white">○ 白棋</span>';
+      statusEl.innerHTML = `${name} 落子`;
+    }
+
+    canvas.addEventListener('click', e => {
+      if (gameOver) return;
+      const cell = getCell(e);
+      if (!cell) return;
+      const [r, c] = cell;
+      if (board[r][c]) return;
+
+      board[r][c] = current;
+      history.push([r, c]);
+
+      const win = checkWin(r, c, current);
+      if (win) {
+        winCells = win;
+        gameOver = true;
+        const name = current === 1 ? '黑棋' : '白棋';
+        const cls = current === 1 ? 'player-black' : 'player-white';
+        updateStatus(`<span class="${cls} winner">🎉 ${name} 获胜！</span>`);
+        if (current === 1) scores.black++;
+        else scores.white++;
+        scoreBlackEl.textContent = scores.black;
+        scoreWhiteEl.textContent = scores.white;
+      } else if (history.length === GRID * GRID) {
+        gameOver = true;
+        updateStatus('<span>平局！棋盘已满</span>');
+      } else {
+        current = current === 1 ? 2 : 1;
+        updateStatus();
+      }
+
+      drawBoard();
+    });
+
+    // Hover preview
+    let hoverCell = null;
+    canvas.addEventListener('mousemove', e => {
+      if (gameOver) return;
+      const cell = getCell(e);
+      if (!cell) { hoverCell = null; drawBoard(); return; }
+      const [r, c] = cell;
+      if (board[r][c]) { hoverCell = null; drawBoard(); return; }
+      if (hoverCell && hoverCell[0] === r && hoverCell[1] === c) return;
+      hoverCell = [r, c];
+      drawBoard();
+      // Draw ghost stone
+      ctx.globalAlpha = 0.35;
+      drawStone(r, c, current);
+      ctx.globalAlpha = 1;
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+      hoverCell = null;
+      drawBoard();
+    });
+
+    document.getElementById('btn-restart').addEventListener('click', initGame);
+
+    document.getElementById('btn-undo').addEventListener('click', () => {
+      if (gameOver || history.length === 0) return;
+      const [r, c] = history.pop();
+      board[r][c] = 0;
+      current = current === 1 ? 2 : 1;
+      updateStatus();
+      drawBoard();
+    });
+
+    initGame();
+  </script>
+</body>
+</html>
